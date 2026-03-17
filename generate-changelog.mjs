@@ -141,7 +141,79 @@ function parseWhatWhy(section) {
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("<!--"));
   if (!lines.length) return null;
-  return lines.join(" ");
+  // Preserve line structure for markdown conversion later
+  return lines.join("\n");
+}
+
+function markdownToHtml(text) {
+  if (!text) return "";
+
+  // Convert inline formatting (after escaping)
+  const inlineFormat = (str) => {
+    return escapeHtml(str)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  };
+
+  const lines = text.split("\n");
+  const result = [];
+  let inList = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    // Check for headers, bullet points, or numbered lists
+    const headerMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+    const bulletMatch = trimmed.match(/^[-*]\s+(.*)$/);
+    const numberedMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+
+    if (headerMatch) {
+      // Close any open list first
+      if (inList === "ordered") {
+        result.push("</ol>");
+        inList = false;
+      } else if (inList) {
+        result.push("</ul>");
+        inList = false;
+      }
+      const level = Math.min(headerMatch[1].length + 3, 6); // ### becomes h6, ## becomes h5, etc
+      result.push(`<h${level} class="desc-heading">${inlineFormat(headerMatch[2])}</h${level}>`);
+    } else if (bulletMatch) {
+      if (!inList) {
+        result.push("<ul>");
+        inList = true;
+      }
+      result.push(`<li>${inlineFormat(bulletMatch[1])}</li>`);
+    } else if (numberedMatch) {
+      if (!inList) {
+        result.push("<ol>");
+        inList = "ordered";
+      }
+      result.push(`<li>${inlineFormat(numberedMatch[2])}</li>`);
+    } else {
+      // Close any open list
+      if (inList === "ordered") {
+        result.push("</ol>");
+        inList = false;
+      } else if (inList) {
+        result.push("</ul>");
+        inList = false;
+      }
+
+      if (trimmed) {
+        result.push(`<p>${inlineFormat(trimmed)}</p>`);
+      }
+    }
+  }
+
+  // Close any remaining open list
+  if (inList === "ordered") {
+    result.push("</ol>");
+  } else if (inList) {
+    result.push("</ul>");
+  }
+
+  return result.join("");
 }
 
 function isFileInExcludedArea(f) {
@@ -152,7 +224,11 @@ function isFileInExcludedArea(f) {
     lower.includes("standalone") ||
     lower.includes("stand-alone") ||
     lower.includes("vscode") ||
-    lower.includes("vs-code")
+    lower.includes("vs-code") ||
+    lower.includes("chatbot") ||
+    lower.includes("chat-bot") ||
+    lower.includes("/chat/") ||
+    lower.includes("-chat")
   );
 }
 
@@ -308,9 +384,9 @@ function renderHtml(prsByRisk, fromTag, toTag, excludedCount = 0) {
                 <span>-</span>
                 <span>Merged: ${escapeHtml(mergedDate)}</span>
               </div>
-              <p class="pr-description">
-                ${escapeHtml(description || "")}
-              </p>
+              <div class="pr-description">
+                ${markdownToHtml(description || "")}
+              </div>
               ${expBlock}
             </div>
 
@@ -530,6 +606,39 @@ function renderHtml(prsByRisk, fromTag, toTag, excludedCount = 0) {
       margin-top: 2px;
     }
 
+    .pr-description p {
+      margin: 0 0 4px 0;
+    }
+
+    .pr-description ul,
+    .pr-description ol {
+      margin: 4px 0;
+      padding-left: 20px;
+    }
+
+    .pr-description li {
+      margin: 2px 0;
+    }
+
+    .pr-description code {
+      background: #f1f5f9;
+      padding: 1px 4px;
+      border-radius: 3px;
+      font-family: ui-monospace, monospace;
+      font-size: 0.82rem;
+    }
+
+    .pr-description .desc-heading {
+      font-size: 0.84rem;
+      font-weight: 600;
+      margin: 8px 0 4px 0;
+      color: var(--text-main);
+    }
+
+    .pr-description strong {
+      font-weight: 600;
+    }
+
     .pr-side {
       display: flex;
       flex-direction: column;
@@ -626,7 +735,7 @@ function renderHtml(prsByRisk, fromTag, toTag, excludedCount = 0) {
   )}</strong>
       </p>
       <div class="meta-row">
-        <span>Scope: Platform UX changes excluding Data Mapper, Standalone, and VS Code.</span>
+        <span>Scope: Platform UX changes excluding Data Mapper, Standalone, VS Code, and Chatbot (separate libraries, non-portal).</span>
         <span>DesignerV2 &amp; MCP feature work is flagged as
           <strong>"Preview / New Feature Work"</strong>.
         </span>
@@ -694,8 +803,8 @@ ${renderPrList(prsByRisk.High)}
         <strong>${escapeHtml(fromTag)}</strong> and <strong>${escapeHtml(
     toTag
   )}</strong>,
-        grouped by assessed implementation risk. Data Mapper, Standalone, and VS Code
-        changes are intentionally excluded.
+        grouped by assessed implementation risk. Data Mapper, Standalone, VS Code,
+        and Chatbot changes are intentionally excluded (separate libraries, non-portal).
       </div>
       <div>
         Full PR history:
@@ -817,7 +926,7 @@ ${renderPrList(prsByRisk.High)}
         const fileNames = filesData.map((f) => f.filename);
 
         if (isExcludedArea(fileNames)) {
-          console.error(`${progress} PR #${number} skipped: excluded area (DataMapper/Standalone/VSCode/A2A)`);
+          console.error(`${progress} PR #${number} skipped: excluded area (DataMapper/Standalone/VSCode/Chatbot)`);
           skippedPRs.excludedArea.push(number);
           continue;
         }
